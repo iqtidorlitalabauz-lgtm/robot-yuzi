@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ASR-1 — Robot Yuzi + AI Suhbatdosh</title>
   <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
-  <style> 
+  <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       background: #090d16;
@@ -532,4 +532,72 @@
     }
 
     function drawRobot() {
-      ctx.clearRect(0
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      blinkTimer += 0.03;
+      if (blinkTimer > 4.2) {
+        isBlinking = true;
+        if (blinkTimer > 4.36) {
+          isBlinking = false;
+          blinkTimer = 0;
+        }
+      }
+
+      const cx = canvas.width / 2 + lookX * 26;
+      const cy = canvas.height / 2 + lookY * 18;
+
+      ctx.strokeStyle = "#1e3a5f";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 175, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const eyeOffsetX = 78;
+      const eyeY = cy - 22;
+
+      [-1, 1].forEach(dir => {
+        const ex = cx + dir * eyeOffsetX;
+        ctx.fillStyle = "#38bdf8";
+        ctx.shadowColor = "#38bdf8";
+        ctx.shadowBlur = 18;
+
+        if (isBlinking) {
+          ctx.fillRect(ex - 28, eyeY - 3, 56, 6);
+        } else {
+          ctx.beginPath();
+          ctx.roundRect(ex - 28, eyeY - 36, 56, 72, 22);
+          ctx.fill();
+
+          ctx.fillStyle = "#071324";
+          ctx.beginPath();
+          ctx.arc(ex + lookX * 8, eyeY + lookY * 6, 11, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.shadowBlur = 0;
+      });
+
+      ctx.strokeStyle = currentPerson ? "#4ade80" : "#38bdf8";
+      ctx.lineWidth = 6;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      const mouthY = cy + 62;
+      if (isSpeaking) {
+        const wave = Math.sin(Date.now() / 70) * 14;
+        ctx.moveTo(cx - 42, mouthY);
+        ctx.quadraticCurveTo(cx, mouthY + wave, cx + 42, mouthY);
+      } else if (currentPerson) {
+        ctx.moveTo(cx - 38, mouthY - 4);
+        ctx.quadraticCurveTo(cx, mouthY + 18, cx + 38, mouthY - 4);
+      } else {
+        ctx.moveTo(cx - 32, mouthY + 4);
+        ctx.lineTo(cx + 32, mouthY + 4);
+      }
+      ctx.stroke();
+
+      requestAnimationFrame(drawRobot);
+    }
+
+    drawRobot();
+  </script>
+</body>
+</html>
