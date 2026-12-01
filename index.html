@@ -1,4 +1,4 @@
-  <!DOCTYPE html>
+ <!DOCTYPE html>
 <html lang="uz">
 <head>
   <meta charset="UTF-8" />
@@ -95,7 +95,7 @@
     .chat-box {
       font-size: 13px;
       line-height: 1.45;
-      max-height: 140px;
+      max-height: 160px;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
@@ -103,6 +103,7 @@
     }
     .msg-user { color: #7dd3fc; }
     .msg-bot { color: #86efac; }
+    .msg-err { color: #fca5a5; }
     .small { font-size: 12px; color: #94a3b8; margin-top: 6px; }
   </style>
 </head>
@@ -333,186 +334,4 @@
       }
 
       statusText.textContent = "Yuz tahlil qilinmoqda...";
-      const detection = await faceapi
-        .detectSingleFace(video, getDetectorOptions())
-        .withFaceLandmarks()
-        .withFaceDescriptor();
-
-      if (!detection) {
-        statusText.textContent = "Kamera faol — yuz topilmadi";
-        alert("Kamerada yuz aniqlanmadi! Yuzni yorug'roq joyda, to'g'ri qaratib yana bosing.");
-        return;
-      }
-
-      const raw = JSON.parse(localStorage.getItem(STORAGE_FACES) || "[]");
-      const filtered = raw.filter(item => item.name.toLowerCase() !== name.toLowerCase());
-      filtered.push({
-        name,
-        descriptor: Array.from(detection.descriptor)
-      });
-      localStorage.setItem(STORAGE_FACES, JSON.stringify(filtered));
-      labeledFaces = loadFacesDb();
-      currentPerson = name;
-      lastGreetedPerson = name;
-      whoText.textContent = `Kimdir: ${name}`;
-      statusText.textContent = `${name} bazaga saqlandi!`;
-      speak(`${name}, yuzingizni bazaga saqladim.`);
-      addChat("Robot", `${name}, yuzingizni bazaga saqladim.`, "msg-bot");
-    });
-
-    document.getElementById("btnClearDb").addEventListener("click", () => {
-      localStorage.removeItem(STORAGE_FACES);
-      labeledFaces = loadFacesDb();
-      lastGreetedPerson = null;
-      whoText.textContent = "Kimdir: —";
-      addChat("Robot", "Yuzlar bazasi tozalandi.", "msg-bot");
-    });
-
-    document.getElementById("btnSaveKey").addEventListener("click", () => {
-      const key = document.getElementById("apiKeyInput").value.trim();
-      localStorage.setItem(STORAGE_KEY, key);
-      addChat("Tizim", "Gemini API kaliti saqlandi.", "msg-user");
-    });
-
-    function speak(text) {
-      if (!("speechSynthesis" in window)) return;
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = "uz-UZ";
-      utter.onstart = () => { isSpeaking = true; };
-      utter.onend = () => { isSpeaking = false; };
-      utter.onerror = () => { isSpeaking = false; };
-      window.speechSynthesis.speak(utter);
-    }
-
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let recognition = null;
-    if (SpeechRecognition) {
-      recognition = new SpeechRecognition();
-      recognition.lang = "uz-UZ";
-      recognition.interimResults = false;
-
-      recognition.onresult = async (event) => {
-        const userText = event.results[0][0].transcript;
-        addChat("Siz", userText, "msg-user");
-        await askGemini(userText);
-      };
-
-      recognition.onerror = (e) => {
-        addChat("Tizim", "Mikrofon xatosi: " + e.error, "msg-user");
-      };
-    }
-
-    document.getElementById("btnTalk").addEventListener("click", () => {
-      if (!recognition) {
-        alert("Bu brauzer ovozni tanishni qo'llab-quvvatlamaydi (Chrome ishlating).");
-        return;
-      }
-      recognition.start();
-      statusText.textContent = "Sizni eshityapman...";
-    });
-
-    async function askGemini(promptText) {
-      const apiKey = document.getElementById("apiKeyInput").value.trim() || localStorage.getItem(STORAGE_KEY);
-      if (!apiKey) {
-        const msg = "Avval Gemini API kalitini kiriting va saqlang.";
-        addChat("Robot", msg, "msg-bot");
-        speak(msg);
-        return;
-      }
-
-      statusText.textContent = "Gemini javob tayyorlamoqda...";
-      const personContext = currentPerson ? `Hozir kamerada ko'rinib turgan odam: ${currentPerson}.` : "Hozir kamera oldida odam ko'rinmayapti.";
-      const systemInstruction = `Siz stol ustidagi aqlli robot yordamchisiz. Javoblaringizni qisqa, samimiy va o'zbek tilida bering. ${personContext}`;
-
-      try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: `${systemInstruction}\n\nFoydalanuvchi: ${promptText}` }] }]
-            })
-          }
-        );
-        const data = await res.json();
-        const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "Javob olib bo'lmadi.";
-        addChat("Robot", reply, "msg-bot");
-        speak(reply);
-        statusText.textContent = "Kamera faol — odamlarni kuzatmoqda";
-      } catch (err) {
-        addChat("Tizim", "Gemini so'rov xatosi: " + err.message, "msg-user");
-      }
-    }
-
-    function drawRobot() {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      blinkTimer += 0.03;
-      if (blinkTimer > 4.2) {
-        isBlinking = true;
-        if (blinkTimer > 4.36) {
-          isBlinking = false;
-          blinkTimer = 0;
-        }
-      }
-
-      const cx = canvas.width / 2 + lookX * 26;
-      const cy = canvas.height / 2 + lookY * 18;
-
-      ctx.strokeStyle = "#1e3a5f";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 175, 0, Math.PI * 2);
-      ctx.stroke();
-
-      const eyeOffsetX = 78;
-      const eyeY = cy - 22;
-
-      [-1, 1].forEach(dir => {
-        const ex = cx + dir * eyeOffsetX;
-        ctx.fillStyle = "#38bdf8";
-        ctx.shadowColor = "#38bdf8";
-        ctx.shadowBlur = 18;
-
-        if (isBlinking) {
-          ctx.fillRect(ex - 28, eyeY - 3, 56, 6);
-        } else {
-          ctx.beginPath();
-          ctx.roundRect(ex - 28, eyeY - 36, 56, 72, 22);
-          ctx.fill();
-
-          ctx.fillStyle = "#071324";
-          ctx.beginPath();
-          ctx.arc(ex + lookX * 8, eyeY + lookY * 6, 11, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.shadowBlur = 0;
-      });
-
-      ctx.strokeStyle = currentPerson ? "#4ade80" : "#38bdf8";
-      ctx.lineWidth = 6;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      const mouthY = cy + 62;
-      if (isSpeaking) {
-        const wave = Math.sin(Date.now() / 70) * 14;
-        ctx.moveTo(cx - 42, mouthY);
-        ctx.quadraticCurveTo(cx, mouthY + wave, cx + 42, mouthY);
-      } else if (currentPerson) {
-        ctx.moveTo(cx - 38, mouthY - 4);
-        ctx.quadraticCurveTo(cx, mouthY + 18, cx + 38, mouthY - 4);
-      } else {
-        ctx.moveTo(cx - 32, mouthY + 4);
-        ctx.lineTo(cx + 32, mouthY + 4);
-      }
-      ctx.stroke();
-
-      requestAnimationFrame(drawRobot);
-    }
-
-    drawRobot();
-  </script>
-</body>
-</html>
+      const detection =
