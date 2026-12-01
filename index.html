@@ -1,4 +1,4 @@
- <!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="uz">
 <head>
   <meta charset="UTF-8" />
@@ -148,6 +148,7 @@
   <script>
     const MODEL_URLS = [
       "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/model",
+      "https://unpkg.com/@vladmandic/face-api@1.7.13/model",
       "https://justadudewhohacks.github.io/face-api.js/models"
     ];
 
@@ -208,27 +209,38 @@
 
     let labeledFaces = loadFacesDb();
 
+    function withTimeout(promise, ms, label = "Timeout") {
+      return Promise.race([
+        promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error(label)), ms))
+      ]);
+    }
+
     async function waitForFaceApi() {
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 30; i++) {
         if (window.faceapi) return;
         await new Promise(r => setTimeout(r, 150));
       }
-      throw new Error("face-api.js kutubxonasi yuklanmadi");
+      throw new Error("face-api.js yuklanmadi");
     }
 
     async function initModels() {
       try {
-        await waitForFaceApi();
+        await withTimeout(waitForFaceApi(), 6000, "Kutubxona kutish vaqti tugadi");
         let loadedFrom = null;
 
         for (const baseUrl of MODEL_URLS) {
           try {
             statusText.textContent = "Modellar yuklanmoqda...";
-            await Promise.all([
-              faceapi.nets.tinyFaceDetector.loadFromUri(baseUrl),
-              faceapi.nets.faceLandmark68Net.loadFromUri(baseUrl),
-              faceapi.nets.faceRecognitionNet.loadFromUri(baseUrl)
-            ]);
+            await withTimeout(
+              Promise.all([
+                faceapi.nets.tinyFaceDetector.loadFromUri(baseUrl),
+                faceapi.nets.faceLandmark68Net.loadFromUri(baseUrl),
+                faceapi.nets.faceRecognitionNet.loadFromUri(baseUrl)
+              ]),
+              10000,
+              "CDN javob bermadi"
+            );
             loadedFrom = baseUrl;
             break;
           } catch (err) {
@@ -237,14 +249,19 @@
         }
 
         if (!loadedFrom) {
-          throw new Error("Modellarni yuklab bo'lmadi");
+          throw new Error("Modellar yuklanmadi — ovozli rejim faol");
         }
 
         modelsLoaded = true;
         labeledFaces = loadFacesDb();
-        statusText.textContent = "Modellar tayyor — kamerani yoqing";
+        statusText.textContent = cameraRunning
+          ? "Kamera faol — odamlarni kuzatmoqda"
+          : "Modellar tayyor — kamerani yoqing";
       } catch (err) {
-        statusText.textContent = "Xato: " + (err.message || "Modellar yuklanmadi");
+        modelsLoaded = false;
+        statusText.textContent = cameraRunning
+          ? "Kamera faol (yuz modeli yuklanmadi)"
+          : "Yuz modeli yuklanmadi — ovozli rejim ishlaydi";
       }
     }
 
@@ -263,7 +280,7 @@
         cameraRunning = true;
         statusText.textContent = modelsLoaded
           ? "Kamera faol — odamlarni kuzatmoqda"
-          : "Kamera faol — modellar kutilmoqda...";
+          : "Kamera faol";
         detectLoop();
       } catch (err) {
         statusText.textContent = "Kamera xatosi: " + err.message;
@@ -329,9 +346,223 @@
         return;
       }
       if (!modelsLoaded) {
-        alert("Modellar hali yuklanmoqda, biroz kuting!");
+        alert("Yuz tanish modeli yuklanmagan (tarmoq cheklangan bo'lishi mumkin).");
         return;
       }
 
       statusText.textContent = "Yuz tahlil qilinmoqda...";
-      const detection =
+      const detection = await faceapi
+        .detectSingleFace(video, getDetectorOptions())
+        .withFaceLandmarks()
+        .withFaceDescriptor();
+
+      if (!detection) {
+        statusText.textContent = "Kamera faol — yuz topilmadi";
+        alert("Kamerada yuz aniqlanmadi! Yuzni yorug'roq joyda, to'g'ri qaratib yana bosing.");
+        return;
+      }
+
+      const raw = JSON.parse(localStorage.getItem(STORAGE_FACES) || "[]");
+      const filtered = raw.filter(item => item.name.toLowerCase() !== name.toLowerCase());
+      filtered.push({
+        name,
+        descriptor: Array.from(detection.descriptor)
+      });
+      localStorage.setItem(STORAGE_FACES, JSON.stringify(filtered));
+      labeledFaces = loadFacesDb();
+      currentPerson = name;
+      lastGreetedPerson = name;
+      whoText.textContent = `Kimdir: ${name}`;
+      statusText.textContent = `${name} bazaga saqlandi!`;
+      speak(`${name}, yuzingizni bazaga saqladim.`);
+      addChat("Robot", `${name}, yuzingizni bazaga saqladim.`, "msg-bot");
+    });
+
+    document.getElementById("btnClearDb").addEventListener("click", () => {
+      localStorage.removeItem(STORAGE_FACES);
+      labeledFaces = loadFacesDb();
+      lastGreetedPerson = null;
+      whoText.textContent = "Kimdir: —";
+      addChat("Robot", "Yuzlar bazasi tozalandi.", "msg-bot");
+    });
+
+    document.getElementById("btnSaveKey").addEventListener("click", () => {
+      const key = document.getElementById("apiKeyInput").value.trim();
+      localStorage.setItem(STORAGE_KEY, key);
+      addChat("Tizim", "Gemini API kaliti saqlandi.", "msg-user");
+    });
+
+    function speak(text) {
+      if (!("speechSynthesis" in window)) return;
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "uz-UZ";
+      utter.onstart = () => { isSpeaking = true; };
+      utter.onend = () => { isSpeaking = false; };
+      utter.onerror = () => { isSpeaking = false; };
+      window.speechSynthesis.speak(utter);
+    }
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null;
+    if (SpeechRecognition) {
+      recognition = new SpeechRecognition();
+      recognition.lang = "uz-UZ";
+      recognition.interimResults = false;
+
+      recognition.onresult = async (event) => {
+        const userText = event.results[0][0].transcript;
+        addChat("Siz", userText, "msg-user");
+        await askGemini(userText);
+      };
+
+      recognition.onerror = (e) => {
+        addChat("Tizim", "Mikrofon xatosi: " + e.error, "msg-err");
+        statusText.textContent = "Tayyor";
+      };
+    }
+
+    document.getElementById("btnTalk").addEventListener("click", () => {
+      if (!recognition) {
+        alert("Bu brauzer ovozni tanishni qo'llab-quvvatlamaydi (Chrome ishlating).");
+        return;
+      }
+      try {
+        recognition.start();
+        statusText.textContent = "Sizni eshityapman...";
+      } catch (e) {
+        console.warn(e);
+      }
+    });
+
+    async function askGemini(promptText) {
+      const apiKey = document.getElementById("apiKeyInput").value.trim() || localStorage.getItem(STORAGE_KEY);
+      if (!apiKey) {
+        const msg = "Avval Gemini API kalitini kiriting va saqlang.";
+        addChat("Robot", msg, "msg-bot");
+        speak(msg);
+        return;
+      }
+
+      statusText.textContent = "Gemini javob tayyorlamoqda...";
+      const personContext = currentPerson
+        ? `Hozir kamerada ko'rinib turgan odam: ${currentPerson}.`
+        : "Hozir kamera oldida odam ko'rinmayapti.";
+      const systemInstruction = `Siz stol ustidagi aqlli robot yordamchisiz. Javoblaringizni qisqa, samimiy va o'zbek tilida bering. ${personContext}`;
+
+      const modelsToTry = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"];
+
+      for (const modelName of modelsToTry) {
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: `${systemInstruction}\n\nFoydalanuvchi: ${promptText}` }] }]
+              })
+            }
+          );
+
+          const data = await res.json();
+
+          if (!res.ok || data.error) {
+            const errMsg = data?.error?.message || `HTTP ${res.status}`;
+            if (res.status === 404 && modelName !== modelsToTry[modelsToTry.length - 1]) {
+              continue;
+            }
+            addChat("Tizim", `Gemini xatosi (${modelName}): ${errMsg}`, "msg-err");
+            statusText.textContent = "Tayyor";
+            return;
+          }
+
+          const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+          if (!reply) {
+            addChat("Tizim", "Gemini bo'sh javob qaytardi.", "msg-err");
+            statusText.textContent = "Tayyor";
+            return;
+          }
+
+          addChat("Robot", reply, "msg-bot");
+          speak(reply);
+          statusText.textContent = "Tayyor";
+          return;
+        } catch (err) {
+          addChat("Tizim", "Tarmoq xatosi: " + err.message, "msg-err");
+          statusText.textContent = "Tayyor";
+          return;
+        }
+      }
+    }
+
+    function drawRobot() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      blinkTimer += 0.03;
+      if (blinkTimer > 4.2) {
+        isBlinking = true;
+        if (blinkTimer > 4.36) {
+          isBlinking = false;
+          blinkTimer = 0;
+        }
+      }
+
+      const cx = canvas.width / 2 + lookX * 26;
+      const cy = canvas.height / 2 + lookY * 18;
+
+      ctx.strokeStyle = "#1e3a5f";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 175, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const eyeOffsetX = 78;
+      const eyeY = cy - 22;
+
+      [-1, 1].forEach(dir => {
+        const ex = cx + dir * eyeOffsetX;
+        ctx.fillStyle = "#38bdf8";
+        ctx.shadowColor = "#38bdf8";
+        ctx.shadowBlur = 18;
+
+        if (isBlinking) {
+          ctx.fillRect(ex - 28, eyeY - 3, 56, 6);
+        } else {
+          ctx.beginPath();
+          ctx.roundRect(ex - 28, eyeY - 36, 56, 72, 22);
+          ctx.fill();
+
+          ctx.fillStyle = "#071324";
+          ctx.beginPath();
+          ctx.arc(ex + lookX * 8, eyeY + lookY * 6, 11, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.shadowBlur = 0;
+      });
+
+      ctx.strokeStyle = currentPerson ? "#4ade80" : "#38bdf8";
+      ctx.lineWidth = 6;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      const mouthY = cy + 62;
+      if (isSpeaking) {
+        const wave = Math.sin(Date.now() / 70) * 14;
+        ctx.moveTo(cx - 42, mouthY);
+        ctx.quadraticCurveTo(cx, mouthY + wave, cx + 42, mouthY);
+      } else if (currentPerson) {
+        ctx.moveTo(cx - 38, mouthY - 4);
+        ctx.quadraticCurveTo(cx, mouthY + 18, cx + 38, mouthY - 4);
+      } else {
+        ctx.moveTo(cx - 32, mouthY + 4);
+        ctx.lineTo(cx + 32, mouthY + 4);
+      }
+      ctx.stroke();
+
+      requestAnimationFrame(drawRobot);
+    }
+
+    drawRobot();
+  </script>
+</body>
+</html>
