@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Robot Yuzi + AI Suhbatdosh</title>
+  <title>ASR-1 — Robot Yuzi + AI Suhbatdosh</title>
   <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -110,7 +110,7 @@
 <body>
   <div class="panel status-bar">
     <span id="statusText">Yuz tanish modellari yuklanmoqda...</span>
-    <span id="whoText">Kimdir: —</span>
+    <span id="whoText">ASR-1 | Kimdir: —</span>
   </div>
 
   <div class="face-stage">
@@ -139,13 +139,15 @@
 
   <div class="panel">
     <div class="chat-box" id="chatBox">
-      <div class="msg-bot">Robot: Assalomu alaykum! Kamerani yoqing, Gemini kalitini kiriting va mikrofon orqali gaplashing.</div>
+      <div class="msg-bot">ASR-1: Assalomu alaykum! Mening ismim ASR-1. Kamerani yoqing, Gemini kalitini kiriting va gaplashing.</div>
     </div>
   </div>
 
   <video id="cam" autoplay playsinline muted></video>
 
   <script>
+    const ROBOT_NAME = "ASR-1";
+
     const MODEL_URLS = [
       "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/model",
       "https://unpkg.com/@vladmandic/face-api@1.7.13/model",
@@ -175,6 +177,11 @@
 
     const savedKey = localStorage.getItem(STORAGE_KEY);
     if (savedKey) document.getElementById("apiKeyInput").value = savedKey;
+
+    function setWhoLabel(personLabel) {
+      const displayPerson = personLabel || "—";
+      whoText.textContent = `${ROBOT_NAME} | Kimdir: ${displayPerson}`;
+    }
 
     function addChat(sender, text, cls) {
       const div = document.createElement("div");
@@ -311,7 +318,7 @@
               currentPerson = "Noma'lum mehmon";
             }
 
-            whoText.textContent = `Kimdir: ${currentPerson}`;
+            setWhoLabel(currentPerson);
 
             if (
               currentPerson !== "Noma'lum mehmon" &&
@@ -319,14 +326,15 @@
               !isSpeaking
             ) {
               lastGreetedPerson = currentPerson;
-              speak(`Assalomu alaykum, ${currentPerson}! Sizni tanidim.`);
-              addChat("Robot", `Assalomu alaykum, ${currentPerson}! Sizni tanidim.`, "msg-bot");
+              const greet = `Assalomu alaykum, ${currentPerson}! Men ${ROBOT_NAME}, sizni tanidim.`;
+              speak(greet);
+              addChat(ROBOT_NAME, greet, "msg-bot");
             }
           } else {
             lookX *= 0.9;
             lookY *= 0.9;
             currentPerson = null;
-            whoText.textContent = "Kimdir: —";
+            setWhoLabel(null);
           }
         } catch (e) {
           console.error(e);
@@ -372,18 +380,19 @@
       labeledFaces = loadFacesDb();
       currentPerson = name;
       lastGreetedPerson = name;
-      whoText.textContent = `Kimdir: ${name}`;
+      setWhoLabel(name);
       statusText.textContent = `${name} bazaga saqlandi!`;
-      speak(`${name}, yuzingizni bazaga saqladim.`);
-      addChat("Robot", `${name}, yuzingizni bazaga saqladim.`, "msg-bot");
+      const msg = `${name}, yuzingizni bazaga saqladim. Men ${ROBOT_NAME}.`;
+      speak(msg);
+      addChat(ROBOT_NAME, msg, "msg-bot");
     });
 
     document.getElementById("btnClearDb").addEventListener("click", () => {
       localStorage.removeItem(STORAGE_FACES);
       labeledFaces = loadFacesDb();
       lastGreetedPerson = null;
-      whoText.textContent = "Kimdir: —";
-      addChat("Robot", "Yuzlar bazasi tozalandi.", "msg-bot");
+      setWhoLabel(null);
+      addChat(ROBOT_NAME, "Yuzlar bazasi tozalandi.", "msg-bot");
     });
 
     document.getElementById("btnSaveKey").addEventListener("click", () => {
@@ -494,7 +503,7 @@
       const apiKey = document.getElementById("apiKeyInput").value.trim() || localStorage.getItem(STORAGE_KEY);
       if (!apiKey) {
         const msg = "Avval Gemini API kalitini kiriting va saqlang.";
-        addChat("Robot", msg, "msg-bot");
+        addChat(ROBOT_NAME, msg, "msg-bot");
         speak(msg);
         return;
       }
@@ -504,7 +513,7 @@
         ? `Hozir kamerada ko'rinib turgan odam: ${currentPerson}.`
         : "Hozir kamera oldida odam ko'rinmayapti.";
       const dateContext = `Hozirgi sana va vaqt: ${getCurrentUzbekDateTime()} (Toshkent vaqti).`;
-      const systemInstruction = `Siz stol ustidagi aqlli robot yordamchisiz. Javoblaringizni qisqa, samimiy va o'zbek tilida bering. ${dateContext} ${personContext}`;
+      const systemInstruction = `Sizning ismingiz ${ROBOT_NAME}. Siz aqlli robot yordamchisiz. Agar ismingizni so'rashsa, o'zingizni ${ROBOT_NAME} deb tanishtiring. Javoblaringizni qisqa, samimiy va o'zbek tilida bering. ${dateContext} ${personContext}`;
       const fullPrompt = `${systemInstruction}\n\nFoydalanuvchi: ${promptText}`;
 
       const modelsToTry = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"];
@@ -514,7 +523,7 @@
         try {
           const result = await callGeminiModel(apiKey, modelName, fullPrompt);
           if (result.ok) {
-            addChat("Robot", result.reply, "msg-bot");
+            addChat(ROBOT_NAME, result.reply, "msg-bot");
             speak(result.reply);
             statusText.textContent = "Tayyor";
             return;
