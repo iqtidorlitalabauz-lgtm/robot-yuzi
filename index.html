@@ -95,7 +95,7 @@
     .chat-box {
       font-size: 13px;
       line-height: 1.45;
-      max-height: 160px;
+      max-height: 170px;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
@@ -346,7 +346,7 @@
         return;
       }
       if (!modelsLoaded) {
-        alert("Yuz tanish modeli yuklanmagan (tarmoq cheklangan bo'lishi mumkin).");
+        alert("Yuz tanish modeli yuklanmagan.");
         return;
       }
 
@@ -435,6 +435,61 @@
       }
     });
 
+    function getCurrentUzbekDateTime() {
+      const now = new Date();
+      const days = ["yakshanba", "dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba"];
+      const months = [
+        "yanvar", "fevral", "mart", "aprel", "may", "iyun",
+        "iyul", "avgust", "sentyabr", "oktyabr", "noyabr", "dekabr"
+      ];
+      const dayName = days[now.getDay()];
+      const day = now.getDate();
+      const month = months[now.getMonth()];
+      const year = now.getFullYear();
+      const hh = String(now.getHours()).padStart(2, "0");
+      const mm = String(now.getMinutes()).padStart(2, "0");
+      return `${year}-yil ${day}-${month}, ${dayName}, soat ${hh}:${mm}`;
+    }
+
+    async function callGeminiModel(apiKey, modelName, fullPrompt) {
+      const maxAttempts = 2;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: fullPrompt }] }]
+            })
+          }
+        );
+
+        const data = await res.json();
+        const errMsg = data?.error?.message || `HTTP ${res.status}`;
+        const isHighDemand =
+          res.status === 503 ||
+          res.status === 429 ||
+          /high demand|overloaded|unavailable/i.test(errMsg);
+
+        if (!res.ok || data.error) {
+          if (isHighDemand && attempt < maxAttempts) {
+            statusText.textContent = "Model band, qayta urinib ko'rilmoqda...";
+            await new Promise(r => setTimeout(r, 1500));
+            continue;
+          }
+          return { ok: false, status: res.status, error: errMsg, isHighDemand };
+        }
+
+        const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (!reply) {
+          return { ok: false, status: res.status, error: "Gemini bo'sh javob qaytardi.", isHighDemand: false };
+        }
+
+        return { ok: true, reply };
+      }
+    }
+
     async function askGemini(promptText) {
       const apiKey = document.getElementById("apiKeyInput").value.trim() || localStorage.getItem(STORAGE_KEY);
       if (!apiKey) {
@@ -448,52 +503,37 @@
       const personContext = currentPerson
         ? `Hozir kamerada ko'rinib turgan odam: ${currentPerson}.`
         : "Hozir kamera oldida odam ko'rinmayapti.";
-      const systemInstruction = `Siz stol ustidagi aqlli robot yordamchisiz. Javoblaringizni qisqa, samimiy va o'zbek tilida bering. ${personContext}`;
+      const dateContext = `Hozirgi sana va vaqt: ${getCurrentUzbekDateTime()} (Toshkent vaqti).`;
+      const systemInstruction = `Siz stol ustidagi aqlli robot yordamchisiz. Javoblaringizni qisqa, samimiy va o'zbek tilida bering. ${dateContext} ${personContext}`;
+      const fullPrompt = `${systemInstruction}\n\nFoydalanuvchi: ${promptText}`;
 
       const modelsToTry = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"];
+      let lastError = null;
 
       for (const modelName of modelsToTry) {
         try {
-          const res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: `${systemInstruction}\n\nFoydalanuvchi: ${promptText}` }] }]
-              })
-            }
-          );
-
-          const data = await res.json();
-
-          if (!res.ok || data.error) {
-            const errMsg = data?.error?.message || `HTTP ${res.status}`;
-            if (res.status === 404 && modelName !== modelsToTry[modelsToTry.length - 1]) {
-              continue;
-            }
-            addChat("Tizim", `Gemini xatosi (${modelName}): ${errMsg}`, "msg-err");
+          const result = await callGeminiModel(apiKey, modelName, fullPrompt);
+          if (result.ok) {
+            addChat("Robot", result.reply, "msg-bot");
+            speak(result.reply);
             statusText.textContent = "Tayyor";
             return;
           }
 
-          const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-          if (!reply) {
-            addChat("Tizim", "Gemini bo'sh javob qaytardi.", "msg-err");
-            statusText.textContent = "Tayyor";
-            return;
+          lastError = `Gemini xatosi (${modelName}): ${result.error}`;
+          if (result.status === 404 || result.isHighDemand) {
+            continue;
           }
-
-          addChat("Robot", reply, "msg-bot");
-          speak(reply);
-          statusText.textContent = "Tayyor";
-          return;
+          break;
         } catch (err) {
           addChat("Tizim", "Tarmoq xatosi: " + err.message, "msg-err");
           statusText.textContent = "Tayyor";
           return;
         }
       }
+
+      addChat("Tizim", lastError || "Gemini javob bera olmadi.", "msg-err");
+      statusText.textContent = "Tayyor";
     }
 
     function drawRobot() {
